@@ -1212,7 +1212,7 @@ def kv_get(key):
     sb = _sb()
     if sb:
         import requests
-        r = requests.get(sb[0] + f"/rest/v1/" + SB_TABLE + "?select=data&lr_no=eq.{key}", headers=sb[1], timeout=20)
+        r = requests.get(sb[0] + "/rest/v1/" + SB_TABLE + f"?select=data&lr_no=eq.{key}", headers=sb[1], timeout=20)
         _chk(r)
         rows = r.json()
         return rows[0]["data"] if rows else ""
@@ -2274,7 +2274,7 @@ def pw_get():
     sb = _sb()
     if sb:
         import requests
-        r = requests.get(sb[0] + f"/rest/v1/" + SB_TABLE + "?select=data&lr_no=eq.{PW_ROW}", headers=sb[1], timeout=20)
+        r = requests.get(sb[0] + "/rest/v1/" + SB_TABLE + f"?select=data&lr_no=eq.{PW_ROW}", headers=sb[1], timeout=20)
         _chk(r)
         rows = r.json()
         return rows[0]["data"] if rows else ""
