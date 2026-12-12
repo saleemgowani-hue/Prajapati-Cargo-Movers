@@ -2273,7 +2273,7 @@ def login_gate():
     st.stop()
 
 # ---------- Bill QR viewer: QR scan karne par bill khulta hai ----------
-if "bill" in st.query_params:
+if "bill" in st.query_params and str(S.get("BILL_ENABLED", "true")).strip().lower() not in ("false", "0", "no", "off"):
     try:
         _d, _b = bill_from_token(str(st.query_params["bill"]))
         st.title("🧾 " + (cfg("COMPANY_NAME") or "Invoice"))
@@ -2295,7 +2295,13 @@ init()   # yahan, taaki saare helper functions pehle ban chuke hon (warna agla L
 st.title("🚚 Bolkar LR Bharein")
 st.caption("Prajapati Cargo Movers  |  SN Softech Solutions - Voice to LR")
 st.caption(cfg("COMPANY_NAME"))
+# Bill wala hissa ON/OFF - sirf Streamlit Secrets se (BILL_ENABLED = true / false). Customer ise nahi badal sakta.
+BILL_ON = str(S.get("BILL_ENABLED", "true")).strip().lower() not in ("false", "0", "no", "off")
 MENU = ["Naya LR", "Saved LR", "🧾 Bill", "🗂️ Saved Bills", "📒 LR Register", "📊 Reports", "Company Details", "🔐 Password"]
+if not BILL_ON:
+    MENU = [m for m in MENU if m not in ("🧾 Bill", "🗂️ Saved Bills")]
+if st.session_state.get("page") not in MENU:
+    st.session_state["page"] = "Naya LR"
 page = st.radio("Menu", MENU, horizontal=True, key="page", label_visibility="collapsed")
 
 if page == "🔐 Password":
@@ -2323,10 +2329,10 @@ if page == "🔐 Password":
         st.session_state["auth"] = False
         st.rerun()
 
-if page == "🧾 Bill":
+if page == "🧾 Bill" and BILL_ON:
     bill_page()
 
-if page == "🗂️ Saved Bills":
+if page == "🗂️ Saved Bills" and BILL_ON:
     saved_bills_page()
 
 if page == "📒 LR Register":
@@ -2444,7 +2450,8 @@ if page == "Naya LR":
     if "msg2" in st.session_state:
         kind, txt = st.session_state.pop("msg2")
         getattr(st, kind)(txt)
-    st.button("🧾 Is LR ka Bill banayein", use_container_width=True, on_click=bill_from_form_cb, args=(d,))
+    if BILL_ON:
+        st.button("🧾 Is LR ka Bill banayein", use_container_width=True, on_click=bill_from_form_cb, args=(d,))
     st.button("➕ Naya LR (form saaf)", use_container_width=True, on_click=reset_form)
 
 if page == "Saved LR":
@@ -2470,6 +2477,8 @@ if page == "Saved LR":
                             "From": r["frm"], "To": r["to"], "Lorry": r["truck"], "Weight": wtxt(r), "Freight": r["freight"],
                             "Total": f"{lr_total(r):g}", "Advance": r["advance"], "Invoice": r["invoice"], "E-Way Bill": r.get("ewaybill", ""),
                             "Bill No": (r.get("bill") or {}).get("inv_no", "")} for r in shown])
+        if not BILL_ON:
+            df = df.drop(columns=["Bill No"])
         st.dataframe(df, use_container_width=True, hide_index=True)
         if shown:
             idx = st.selectbox("Edit karne ke liye LR chunein", range(len(shown)), key="lr_pick",
@@ -2477,8 +2486,9 @@ if page == "Saved LR":
             e1, e2 = st.columns(2)
             e1.button("✏️ Ye LR edit karein / PDF dobara banayein", type="primary", use_container_width=True,
                       on_click=edit_lr_cb, args=(shown[idx],))
-            e2.button("🧾 Bill dekhein" if shown[idx].get("bill") else "🧾 Is LR ka Bill banayein", use_container_width=True,
-                      on_click=open_bill_cb, args=(shown[idx]["lr_no"],))
+            if BILL_ON:
+                e2.button("🧾 Bill dekhein" if shown[idx].get("bill") else "🧾 Is LR ka Bill banayein", use_container_width=True,
+                          on_click=open_bill_cb, args=(shown[idx]["lr_no"],))
             p1, p2 = st.columns(2)
             with p1:
                 try:
@@ -2486,7 +2496,7 @@ if page == "Saved LR":
                 except Exception as e:
                     st.caption(f"LR print nahi bana: {e}")
             with p2:
-                if shown[idx].get("bill"):
+                if BILL_ON and shown[idx].get("bill"):
                     try:
                         print_button(make_bill_pdf(shown[idx], shown[idx]["bill"]), f"🖨️ Bill {shown[idx]['bill'].get('inv_no', '')} Print", "sbill")
                     except Exception as e:
@@ -2507,6 +2517,8 @@ if page == "Company Details":
               ("WA_TO", "WhatsApp number jis par LR PDF jaana hai (country code ke saath)", ""),
               ("BILL_PREFIX", "Bill number ka prefix (jaise PCM/)", "INV/"),
               ("BILL_START", "Pehla bill number (is software se banne wala)", "1")]
+    if not BILL_ON:
+        FIELDS = [f for f in FIELDS if f[0] not in ("BILL_PREFIX", "BILL_START")]
     with st.form("company"):
         vals = {k: st.text_input(lab, value=cfg(k, dflt), key="cfg_" + k) for k, lab, dflt in FIELDS}
         logo = st.file_uploader("Logo (png/jpg) - LR ke upar-baayen kone mein lagega", type=["png", "jpg", "jpeg"])
