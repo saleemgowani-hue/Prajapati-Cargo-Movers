@@ -1,6 +1,6 @@
 """SN Voice LR - bolkar Transport LR (Bilty) bharein.
 Mic -> Whisper (Hindi) -> Claude (fields) -> editable form -> SQLite -> PDF."""
-import io, json, re, sqlite3, difflib, datetime as dt
+import io, json, re, sqlite3, difflib, functools, datetime as dt
 import pandas as pd
 import re
 import streamlit as st
@@ -206,12 +206,16 @@ def _gen(**kw):
             raise
     raise last
 
+def hindi_mode():
+    return str(st.session_state.get("f_lang", "")).startswith("हि")
+
 def transcribe(audio_bytes, mime="audio/wav", name="voice.wav"):
     if S.get("GEMINI_API_KEY"):
         from google.genai import types
+        script = ("Write names and places in Hindi Devanagari script" if hindi_mode() else "Write names in English letters")
         r = _gen(contents=[
             "Transcribe this Hindi/Hinglish/Marathi transport LR dictation exactly. "
-            "Write names in English letters, numbers as digits. Return only the text.",
+            + script + ", numbers as digits. Return only the text.",
             types.Part.from_bytes(data=audio_bytes, mime_type=mime)])
         return r.text.strip()
     from openai import OpenAI
@@ -230,18 +234,22 @@ items (LIST, one entry per different goods/item mentioned; each entry is an obje
 ftype (one of TBB, To Pay, Paid, or ""), rate (freight rate exactly as said, e.g. "1200 per MT" or "1200/MT"), freight (freight amount, rupees number), hamali (hamali / loading-unloading charge, rupees number), gstch (GST / GSTIN tax charge, rupees number), riskch (risk charge, rupees number), advance (rupees number), quantity (total quantity as said, e.g. "20 MT" or "500 bags", text),
 gst_payer (who pays the GST tax: "Consignor", "Consignee" or "Transporter"; "" if not said), value (declared value of goods as said, text, e.g. "As per challan" or an amount), invoice (INVOICE NUMBER(S) / bill number as text, exactly as said, e.g. INV-2456; several invoices separated by comma).
 Charged weight is not needed: put the weight in weight and leave cweight empty. If a weight has no unit said, leave its unit "". Write names in English letters. Text: """
+PROMPT_HI = PROMPT.replace("Write names in English letters. Text: ",
+    "Write consignor, consignee, frm, to, owner, descr, packing, value and quantity in HINDI DEVANAGARI script "
+    "(transliterate English or Hinglish words, e.g. Raipur -> रायपुर, Shree Balaji Steel -> श्री बालाजी स्टील, bori -> बोरी). "
+    "Keep truck, lr_no, invoice, ewaybill, driver_mobile, rate, all numbers and the values of ftype, wunit, cunit, gst_payer in English letters/digits. Text: ")
 
 def extract(text):
     if S.get("GEMINI_API_KEY"):
         from google.genai import types
-        r = _gen(contents=PROMPT + text,
+        r = _gen(contents=(PROMPT_HI if hindi_mode() else PROMPT) + text,
             config=types.GenerateContentConfig(response_mime_type="application/json"))
         raw = r.text
     else:
         import anthropic
         cl = anthropic.Anthropic(api_key=S["ANTHROPIC_API_KEY"])
         m = cl.messages.create(model=S.get("CLAUDE_MODEL", "claude-haiku-5-5"), max_tokens=500,
-                               messages=[{"role": "user", "content": PROMPT + text}])
+                               messages=[{"role": "user", "content": (PROMPT_HI if hindi_mode() else PROMPT) + text}])
         raw = m.content[0].text
     raw = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.M).strip()
     return json.loads(raw)
@@ -600,6 +608,59 @@ def qr_png(text, box=12, border=4):
 
 # ---------- PDF (white LR, original format) ----------
 # Code string mein hai taaki Streamlit ka 'magic' har draw call ka None screen par na chhape.
+
+# ---------- Hindi (Devanagari) PDF mein ----------
+# Reportlab Hindi ke aadhe akshar/matra theek nahi jodta, isliye Hindi wala text Pillow (raqm) se
+# sahi shape karke chhoti tasveer banakar PDF mein lagaya jaata hai. English text pehle jaisa hi.
+DEVA = re.compile("[ऀ-ॿ]")
+_FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+_HS = 8   # 1 pt = 8 pixel (saaf print ke liye)
+
+@functools.lru_cache(maxsize=64)
+def _hfont(bold, px):
+    from PIL import ImageFont
+    path = os.path.join(_FONT_DIR, "Hind-Bold.ttf" if bold else "Hind-Regular.ttf")
+    try:
+        return ImageFont.truetype(path, px, layout_engine=ImageFont.Layout.RAQM)
+    except Exception:
+        return ImageFont.truetype(path, px)
+
+def has_hindi(s):
+    return bool(DEVA.search(str(s or "")))
+
+def hwidth(s, f, sz):
+    """Text ki chaudai (points) - Hindi ho to Hind font se, warna reportlab se."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    s = str(s or "")
+    if has_hindi(s):
+        return _hfont("Bold" in f, int(sz * _HS)).getlength(s) / _HS
+    return stringWidth(s, f, sz)
+
+def hsplit(s, f, sz, w):
+    """Shabd tod kar lines banao (Hindi + English dono ke liye)."""
+    lines, cur = [], ""
+    for word in str(s or "").split(" "):
+        t = (cur + " " + word).strip()
+        if cur and hwidth(t, f, sz) > w:
+            lines.append(cur); cur = word
+        else:
+            cur = t
+    if cur:
+        lines.append(cur)
+    return lines
+
+def hdraw(c, x, y, s, f, sz, rgb, al="l"):
+    """Hindi text ko sahi jod-tod ke saath (x, y baseline) par chhapo."""
+    from PIL import Image, ImageDraw
+    from reportlab.lib.utils import ImageReader
+    fnt = _hfont("Bold" in f, int(sz * _HS))
+    w = fnt.getlength(s); asc, desc = fnt.getmetrics()
+    im = Image.new("RGBA", (int(w) + 4, asc + desc), (0, 0, 0, 0))
+    ImageDraw.Draw(im).text((0, 0), s, font=fnt, fill=tuple(int(v * 255) for v in rgb) + (255,))
+    wp = w / _HS
+    x0 = x - (wp / 2 if al == "c" else wp if al == "r" else 0)
+    c.drawImage(ImageReader(im), x0, y - desc / _HS, im.width / _HS, im.height / _HS, mask="auto")
+
 _PDF_SRC = r'''
 from reportlab.lib.utils import simpleSplit, ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -645,8 +706,10 @@ def make_pdf(d):
         s = str(s or "")
         if not s:
             return
-        while maxw and stringWidth(s, f, sz) > maxw * KX and sz > 4:
+        while maxw and hwidth(s, f, sz) > maxw * KX and sz > 4:
             sz -= 0.5
+        if has_hindi(s):
+            hdraw(c, X(x), Y(y), s, f, sz, rgb, al); return
         c.setFillColorRGB(*rgb); c.setFont(f, sz)
         {"l": c.drawString, "c": c.drawCentredString, "r": c.drawRightString}[al](X(x), Y(y), s)
     def L(x1, y1, x2, y2, w=0.8, dash=None, rgb=NAVY):
@@ -671,14 +734,14 @@ def make_pdf(d):
         gs = ("GSTIN: " + gst) if gst else ""
         gw = min(stringWidth(gs, "Helvetica-Bold", 9) / KX, (x2 - x1) * 0.45) + 14 if gs else 0
         mw = x2 - x1 - 6 - gw
-        if wrap and val and stringWidth(val, "Helvetica-Bold", 11) > mw * KX:
+        if wrap and val and hwidth(val, "Helvetica-Bold", 11) > mw * KX:
             # naam lamba hai (ek se zyada party) - doosri line mein le jao
             W1, W2 = x2 - x1 - 6, x2 - x - 12 - gw
             fs = 12
             while True:     # dono line mein poora naam aa jaye, us hisaab se font
-                first = simpleSplit(val, "Helvetica-Bold", fs, W1 * KX)[0]
+                first = (hsplit(val, "Helvetica-Bold", fs, W1 * KX) or [val])[0]
                 rest = val[len(first):].strip(" ,")
-                if stringWidth(rest, "Helvetica-Bold", fs) <= W2 * KX or fs <= 8.5:
+                if hwidth(rest, "Helvetica-Bold", fs) <= W2 * KX or fs <= 8.5:
                     break
                 fs -= 0.5
             T(x1 + 6, y - 2, first, fs, "Helvetica-Bold", INK, maxw=W1)
@@ -788,7 +851,7 @@ def make_pdf(d):
         fs = 13 if n <= 4 else 11.5 if n <= 6 else 10
         y = y0
         for it in items:
-            lines = simpleSplit(it["descr"], "Helvetica-Bold", fs, (XA - XD - 40) * KX)[:2] if n <= 3 else [it["descr"]]
+            lines = hsplit(it["descr"], "Helvetica-Bold", fs, (XA - XD - 40) * KX)[:2] if n <= 3 else [it["descr"]]
             pk = " ".join(x for x in (it["packages"], it["packing"]) if x)
             T((XP + XD) / 2, y, pk, fs, "Helvetica-Bold", INK, "c", maxw=XD - XP - 10)
             for k_, ln in enumerate(lines or [""]):
@@ -1254,8 +1317,10 @@ def make_bill_pdf(d, b):
         s = str(s or "")
         if not s:
             return
-        while maxw and stringWidth(s, f, sz) > maxw and sz > 4:
+        while maxw and hwidth(s, f, sz) > maxw and sz > 4:
             sz -= 0.25
+        if has_hindi(s):
+            hdraw(c, x, Y(y), s, f, sz, col or (0, 0, 0), al); return
         c.setFillColorRGB(*(col or (PURPLE if s in LABELS else (0, 0, 0)))); c.setFont(f, sz)
         {"l": c.drawString, "c": c.drawCentredString, "r": c.drawRightString}[al](x, Y(y), s)
     def L(x1, y1, x2, y2, w=0.5):
@@ -1265,7 +1330,7 @@ def make_bill_pdf(d, b):
     def wrap(s, f, sz, w):
         out = []
         for part in str(s or "").split("\n"):
-            out += simpleSplit(part, f, sz, w) or [""]
+            out += hsplit(part, f, sz, w) or [""]
         return out
 
     COMPANY = cfg("COMPANY_NAME", "Your Transport Company")
@@ -2345,6 +2410,9 @@ if page == "📊 Reports":
 if page == "Naya LR":
     if st.session_state.get("edit_lr"):
         st.info(f"✏️ Edit mode: LR {st.session_state['edit_lr']} - badlav karke PDF download karein, LR apne aap update ho jaayega.")
+    st.radio("LR ki bhasha", ["English", "हिन्दी (Devanagari)"], key="f_lang", horizontal=True,
+             help="हिन्दी chunne par bola hua naam, jagah, maal Hindi (Devanagari) mein bharega aur PDF mein Hindi chhapega. "
+                  "Haath se bhi Hindi type kar sakte hain (mobile par Hindi keyboard / Google Indic keyboard se).")
     _g = st.session_state.get("audio_gen", 0)
     st.audio_input("🎤 Mic dabake bolein, phir rok dein", key=f"mic_{_g}")
     st.file_uploader("📁 Ya voice file upload karein (WhatsApp voice note, mp3, m4a, wav, ogg, opus)",
