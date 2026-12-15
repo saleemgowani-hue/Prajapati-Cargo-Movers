@@ -875,7 +875,10 @@ def make_pdf(d):
         for lab in ("Consignor", "Consignee", "Transporter"):
             R(x, 1208, x + 46, 1250, 1.0)
             if payer == lab:
-                L(x + 6, 1212, x + 40, 1246, 1.4, rgb=INK); L(x + 40, 1212, x + 6, 1246, 1.4, rgb=INK)
+                # bada ✔ tick (photo jaisa), box ke upar tak
+                p_ = c.beginPath(); p_.moveTo(X(x + 4), Y(1222)); p_.lineTo(X(x + 18), Y(1248)); p_.lineTo(X(x + 56), Y(1168))
+                c.setStrokeColorRGB(0.96, 0.42, 0.08); c.setLineWidth(3.4); c.setLineCap(1); c.setLineJoin(1)
+                c.drawPath(p_, stroke=1, fill=0); c.setLineCap(0); c.setLineJoin(0)
             x += 56
             T(x, 1240, lab.upper(), 10, "Helvetica-Bold", NAVY); x += stringWidth(lab.upper(), "Helvetica-Bold", 10) / KX + 18
         try:    # QR code (scan karne par LR khulta hai)
@@ -2473,7 +2476,7 @@ if page == "Naya LR":
     tot = sum(num(st.session_state["f_" + k]) for k in ("freight", "hamali", "gstch", "riskch"))
     st.write(f"**Charges: Rs {tot:g}  |  TOTAL (advance ke baad): Rs {tot - num(st.session_state['f_advance']):g}**")
     c1, c2 = st.columns(2)
-    c1.radio("GSTIN Tax kaun dega", GST_PAYERS, key="f_gst_payer", horizontal=True)
+    c1.radio("GSTIN Tax to be paid by (LR par is box mein ✔ lagega)", ["Consignor", "Consignee", "Transporter"], key="f_gst_payer", horizontal=True)
     c2.multiselect("LR ki copies (chaaron default - har copy PDF mein ek page)", COPY_LIST, key="f_copies")
 
     if has_sign():
