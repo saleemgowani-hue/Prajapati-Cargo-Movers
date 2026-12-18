@@ -323,6 +323,30 @@ def remember_gst(d):
     except Exception:
         pass   # GST yaad na rahe to bhi LR save ho jaana chahiye
 
+def party_book():
+    """Saari saved party (GSTIN ho ya na ho): {normalized naam: (naam, GSTIN ya '')} - LR, party list se."""
+    book = {}
+    try:
+        for r in reversed(lr_all()):
+            for who in ("consignor", "consignee"):
+                nm = str(r.get(who, "") or "").strip()
+                if nm:
+                    book[_pnorm(nm)] = (nm, "")
+    except Exception:
+        pass
+    try:
+        for nm in parties():
+            if str(nm).strip() and _pnorm(nm) not in book:
+                book[_pnorm(nm)] = (str(nm).strip(), "")
+    except Exception:
+        pass
+    for k, (nm, g) in gst_book().items():   # jinka GSTIN pata hai
+        book[k] = (book.get(k, (nm, ""))[0], g)
+    return book
+
+def _party_label(nm, g):
+    return f"{nm}  |  {g}" if g else nm
+
 def _pick_party_cb(who):
     """'Saved party' list se chuna to naam + GSTIN dono bhar do."""
     ss = st.session_state
@@ -330,7 +354,7 @@ def _pick_party_cb(who):
     if v:
         nm, g = v.rsplit("  |  ", 1) if "  |  " in v else (v, "")
         ss["f_" + who] = nm
-        ss["f_cnor_gst" if who == "consignor" else "f_cnee_gst"] = g
+        ss["f_cnor_gst" if who == "consignor" else "f_cnee_gst"] = g or gst_lookup(nm)
     ss["pick_" + who] = None
 
 def _party_gst_cb(who):
@@ -2482,11 +2506,12 @@ if page == "Naya LR":
         st.warning(f"⚠️ LR {st.session_state['f_lr_no'].strip()} pehle se ban chuki hai! Naya LR number daalein, "
                    "ya purani LR badalni ho to 'Saved LR' se Edit karein.")
     _book = gst_book()
-    _opts = sorted({f"{nm}  |  {g}" for nm, g in _book.values()}, key=str.upper)
+    _opts = sorted({_party_label(nm, g) for nm, g in party_book().values()}, key=str.upper)
     for who, gk in (("consignor", "f_cnor_gst"), ("consignee", "f_cnee_gst")):
         if _opts:
-            st.selectbox(f"📒 Saved {who} chunein (naam + GSTIN apne aap bharega)", _opts, index=None, key="pick_" + who,
-                         placeholder="Party ka naam type karke dhoondhein...", on_change=_pick_party_cb, args=(who,))
+            st.selectbox(f"📒 {who.capitalize()} - saved party mein se chunein ({len(_opts)} party)", _opts, index=None,
+                         key="pick_" + who, placeholder="▼ Click karein ya naam ke 2-3 akshar type karein...",
+                         on_change=_pick_party_cb, args=(who,))
         n1, n2 = st.columns([2, 1])
         n1.text_input(who.capitalize(), key="f_" + who, on_change=_party_gst_cb, args=(who,))
         n2.text_input(f"{who.capitalize()} GSTIN", key=gk, on_change=_gst_upper_cb, args=(gk,),
