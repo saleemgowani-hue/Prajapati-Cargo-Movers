@@ -260,12 +260,48 @@ GSTIN_RE = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
 def _pkey(name):
     return re.sub(r"\s+", " ", str(name or "")).strip().upper()
 
-def gst_master():
-    """{PARTY NAAM: GSTIN} - bill wali party list se."""
+def _pnorm(name):
+    """Naam milane ke liye: M/S, . , - jaise chinh hatao, SHREE = SHRI, PVT/LTD ek jaisa."""
+    t = re.sub(r"\s+", " ", str(name or "")).strip().upper()
+    t = re.sub(r"^M\s*/\s*S\.?\s*", "", t)
+    t = re.sub(r"[^\w\u0900-\u097F ]", " ", t)
+    t = re.sub(r"\bSHREE\b", "SHRI", t)
+    t = re.sub(r"\bPRIVATE\b", "PVT", t); t = re.sub(r"\bLIMITED\b", "LTD", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+def gst_book():
+    """{normalized naam: (party ka naam, GSTIN)} - purane saved LR + party list (naya wala jeetega)."""
+    book = {}
     try:
-        return {k: v.get("gstin", "") for k, v in bill_parties().items() if v.get("gstin")}
+        for r in reversed(lr_all()):   # purane pehle, naye baad mein (naye GSTIN se overwrite)
+            for who in ("consignor", "consignee"):
+                nm, g = str(r.get(who, "") or "").strip(), str(r.get(who + "_gst", "") or "").strip().upper()
+                if nm and g:
+                    book[_pnorm(nm)] = (nm, g)
     except Exception:
-        return {}
+        pass
+    try:
+        for v in bill_parties().values():
+            if v.get("gstin") and v.get("name"):
+                book[_pnorm(v["name"])] = (v["name"], str(v["gstin"]).upper())
+    except Exception:
+        pass
+    return book
+
+def gst_master():
+    """{PARTY NAAM: GSTIN} (purane code ke liye)."""
+    return {_pkey(nm): g for nm, g in gst_book().values()}
+
+def gst_lookup(name, book=None):
+    """Party ke naam se uska saved GSTIN (thoda alag likha ho tab bhi, jaise Shree/Shri, M/S, Pvt Ltd)."""
+    k = _pnorm(name)
+    if not k:
+        return ""
+    book = gst_book() if book is None else book
+    if k in book:
+        return book[k][1]
+    m = difflib.get_close_matches(k, list(book), n=1, cutoff=0.9)
+    return book[m[0]][1] if m else ""
 
 def remember_gst(d):
     """LR save hone par Consignor/Consignee ka GSTIN party list mein yaad rakho (address/GST type wahi rehte hain)."""
@@ -287,16 +323,26 @@ def remember_gst(d):
     except Exception:
         pass   # GST yaad na rahe to bhi LR save ho jaana chahiye
 
+def _pick_party_cb(who):
+    """'Saved party' list se chuna to naam + GSTIN dono bhar do."""
+    ss = st.session_state
+    v = ss.get("pick_" + who)
+    if v:
+        nm, g = v.rsplit("  |  ", 1) if "  |  " in v else (v, "")
+        ss["f_" + who] = nm
+        ss["f_cnor_gst" if who == "consignor" else "f_cnee_gst"] = g
+    ss["pick_" + who] = None
+
 def _party_gst_cb(who):
     """Consignor/Consignee ka naam badla to uska saved GSTIN bhar do (na mile to khaali)."""
     ss = st.session_state
     k = "f_cnor_gst" if who == "consignor" else "f_cnee_gst"
-    gm = gst_master()
-    g = gm.get(_pkey(ss.get("f_" + who)), "")
+    book = gst_book()
+    g = gst_lookup(ss.get("f_" + who), book)
     cur = str(ss.get(k, "")).strip().upper()
     if g:
         ss[k] = g
-    elif cur and cur in set(gm.values()):   # pichhli (doosri) party ka GSTIN tha - hatao; haath se daala naya GSTIN rehne do
+    elif cur and cur in {v[1] for v in book.values()}:   # pichhli (doosri) party ka GSTIN tha - hatao; haath se daala naya GSTIN rehne do
         ss[k] = ""
 
 def _gst_upper_cb(k):
@@ -1084,9 +1130,9 @@ def edit_lr_cb(d):
     ss["f_copies"] = [x for x in (d.get("copies") or []) if x in COPY_LIST] or list(ALL_COPIES)
     ss["f_weight"] = wtxt(d, "weight")
     ss["f_sign"] = bool(d.get("sign", True))
-    gm = gst_master()
-    ss["f_cnor_gst"] = d.get("consignor_gst") or gm.get(_pkey(d.get("consignor")), "")
-    ss["f_cnee_gst"] = d.get("consignee_gst") or gm.get(_pkey(d.get("consignee")), "")
+    book = gst_book()
+    ss["f_cnor_gst"] = d.get("consignor_gst") or gst_lookup(d.get("consignor"), book)
+    ss["f_cnee_gst"] = d.get("consignee_gst") or gst_lookup(d.get("consignee"), book)
     try:
         ss["f_date"] = dt.date.fromisoformat(str(d.get("date")))
     except ValueError:
@@ -2435,7 +2481,12 @@ if page == "Naya LR":
     if _no and _no in lr_numbers() and _norm_no(st.session_state.get("edit_lr")) != _no:
         st.warning(f"⚠️ LR {st.session_state['f_lr_no'].strip()} pehle se ban chuki hai! Naya LR number daalein, "
                    "ya purani LR badalni ho to 'Saved LR' se Edit karein.")
+    _book = gst_book()
+    _opts = sorted({f"{nm}  |  {g}" for nm, g in _book.values()}, key=str.upper)
     for who, gk in (("consignor", "f_cnor_gst"), ("consignee", "f_cnee_gst")):
+        if _opts:
+            st.selectbox(f"📒 Saved {who} chunein (naam + GSTIN apne aap bharega)", _opts, index=None, key="pick_" + who,
+                         placeholder="Party ka naam type karke dhoondhein...", on_change=_pick_party_cb, args=(who,))
         n1, n2 = st.columns([2, 1])
         n1.text_input(who.capitalize(), key="f_" + who, on_change=_party_gst_cb, args=(who,))
         n2.text_input(f"{who.capitalize()} GSTIN", key=gk, on_change=_gst_upper_cb, args=(gk,),
@@ -2491,8 +2542,8 @@ if page == "Naya LR":
     d["cweight"] = ""; d["cunit"] = d["wunit"]
     d["ftype"] = st.session_state["f_ftype"]; d["date"] = str(st.session_state["f_date"])
     d["gst_payer"] = st.session_state["f_gst_payer"]; d["copies"] = list(st.session_state["f_copies"]) or list(ALL_COPIES)
-    d["consignor_gst"] = str(st.session_state["f_cnor_gst"]).strip().upper()
-    d["consignee_gst"] = str(st.session_state["f_cnee_gst"]).strip().upper()
+    d["consignor_gst"] = str(st.session_state["f_cnor_gst"]).strip().upper() or gst_lookup(d["consignor"], _book)
+    d["consignee_gst"] = str(st.session_state["f_cnee_gst"]).strip().upper() or gst_lookup(d["consignee"], _book)
     b1, b2, b3 = st.columns(3)
     editing = st.session_state.get("edit_lr")
     b1.button("💾 Update LR" if editing else "💾 Save LR", use_container_width=True, on_click=save_current, args=(d,))
