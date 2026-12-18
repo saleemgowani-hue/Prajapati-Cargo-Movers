@@ -1134,6 +1134,28 @@ def save_current(d, auto=False):
         ss["msg2"] = ("error", f"LR save nahi hua: {e}")
         return False
 
+def save_pdf_cb(d, *wa):
+    """Ek button: pehle LR save, phir PDF apne aap download (aur WhatsApp, agar chalu ho)."""
+    if save_current(d):
+        st.session_state["auto_dl"] = _norm_no(d.get("lr_no"))
+        if wa:
+            wa_after_download(*wa)
+
+def auto_download(pdf_bytes, fname):
+    """Save ke turant baad PDF apne aap download karwao."""
+    import streamlit.components.v1 as components
+    b64 = base64.b64encode(pdf_bytes).decode()
+    components.html(f"""<script>
+const bin = atob("{b64}"); const arr = new Uint8Array(bin.length);
+for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([arr], {{type: "application/pdf"}}));
+a.download = {json.dumps(fname)};
+let doc = document;
+try {{ if (window.parent && window.parent.document) doc = window.parent.document; }} catch (e) {{}}
+const a2 = doc.createElement("a"); a2.href = a.href; a2.download = a.download; a2.style.display = "none";
+doc.body.appendChild(a2); a2.click(); setTimeout(() => a2.remove(), 4000);
+</script>""", height=0)
+
 def dl_cb(d, *wa):
     save_current(d, auto=True)
     if wa:
@@ -2570,31 +2592,38 @@ if page == "Naya LR":
     d["gst_payer"] = st.session_state["f_gst_payer"]; d["copies"] = list(st.session_state["f_copies"]) or list(ALL_COPIES)
     d["consignor_gst"] = str(st.session_state["f_cnor_gst"]).strip().upper() or gst_lookup(d["consignor"], _book)
     d["consignee_gst"] = str(st.session_state["f_cnee_gst"]).strip().upper() or gst_lookup(d["consignee"], _book)
-    b1, b2, b3 = st.columns(3)
     editing = st.session_state.get("edit_lr")
-    b1.button("💾 Update LR" if editing else "💾 Save LR", use_container_width=True, on_click=save_current, args=(d,))
     pdf = make_pdf(d)
     fname = pdf_name(d)
     wa_to = cfg("WA_TO")
     if wa_ready() and wa_number(wa_to):
-        st.checkbox(f"📲 PDF download karte hi WhatsApp par {wa_number(wa_to)} ko bhejein", value=True, key="f_wa")
+        st.checkbox(f"📲 Save karte hi PDF WhatsApp par {wa_number(wa_to)} ko bhejein", value=True, key="f_wa")
     send = wa_ready() and wa_number(wa_to) and st.session_state.get("f_wa", True)
+    wa_args = ()
     if send:
         summary = f"{d['lr_no']} | {d['frm']} se {d['to']} | {d['consignor']}"[:200]
         caption = f"LR No: {d['lr_no']}\n{d['frm']} to {d['to']}\nConsignor: {d['consignor']}\nConsignee: {d['consignee']}\nLorry: {d['truck']}\nGoods: {d['packages']} {d['packing']} {d['descr']}"
-        b2.download_button("📄 PDF + WhatsApp", pdf, file_name=fname, mime="application/pdf", use_container_width=True,
-                           on_click=dl_cb, args=(d, pdf, fname, wa_to, caption, summary))
+        wa_args = (pdf, fname, wa_to, caption, summary)
+    st.button(("💾 Update + 📄 PDF" if editing else "💾 Save + 📄 PDF") + (" + 📲 WhatsApp" if send else ""), type="primary",
+              use_container_width=True, on_click=save_pdf_cb, args=(d,) + wa_args)
+    saved = _norm_no(d.get("lr_no")) in lr_numbers() and _norm_no(st.session_state.get("edit_lr")) == _norm_no(d.get("lr_no"))
+    if saved and st.session_state.pop("auto_dl", None) == _norm_no(d.get("lr_no")):
+        auto_download(pdf, fname)
+        st.caption("PDF download ho raha hai. Na ho to neeche '📄 PDF dobara' dabayein.")
+    if saved:
+        b2, b3 = st.columns(2)
+        b2.download_button("📄 PDF dobara download", pdf, file_name=fname, mime="application/pdf", use_container_width=True,
+                           on_click=dl_cb, args=(d,))
+        try:
+            b3.download_button("🔳 QR (PNG)", qr_png(lr_qr_payload(d)), file_name=f"{d['lr_no']}_QR.png", mime="image/png", use_container_width=True)
+        except Exception as e:
+            b3.caption(f"QR nahi bana: {e}")
+        print_button(pdf, "🖨️ LR Print karein", "plr")
+        st.caption("Save ke baad kuch badla ho to upar wala button phir dabayein - LR update hoke nayi PDF aayegi.")
     else:
-        b2.download_button("📄 PDF", pdf, file_name=fname, mime="application/pdf", use_container_width=True, on_click=dl_cb, args=(d,))
-        if not wa_ready():
-            st.caption("WhatsApp par apne aap bhejne ke liye secrets mein WA_TOKEN aur WA_PHONE_ID daalein.")
-    try:
-        b3.download_button("🔳 QR (PNG)", qr_png(lr_qr_payload(d)), file_name=f"{d['lr_no']}_QR.png", mime="image/png", use_container_width=True)
-    except Exception as e:
-        b3.caption(f"QR nahi bana: {e}")
-    print_button(pdf, "🖨️ LR Print karein", "plr")
-    if _norm_no(d.get("lr_no")) not in lr_numbers():
-        st.caption("Dhyan dein: Print karne se LR save nahi hota. Save ke liye '💾 Save LR' dabayein ya PDF download karein.")
+        st.caption("PDF, Print aur QR ke liye upar '💾 Save + 📄 PDF' dabayein - isse LR pakka save hota hai.")
+    if not wa_ready():
+        st.caption("WhatsApp par apne aap bhejne ke liye secrets mein WA_TOKEN aur WA_PHONE_ID daalein.")
     if "msg2" in st.session_state:
         kind, txt = st.session_state.pop("msg2")
         getattr(st, kind)(txt)
@@ -2610,7 +2639,7 @@ if page == "Saved LR":
         rows = []
         st.error(f"Saved LR nahi mil paye: {e}")
     if not rows:
-        st.info("Abhi koi LR save nahi hua. PDF download karte hi LR apne aap save ho jaata hai.")
+        st.info("Abhi koi LR save nahi hua. Naya LR mein '💾 Save + 📄 PDF' dabate hi LR save ho jaata hai.")
     else:
         q = st.text_input("🔎 Khojein (LR number, party, truck, city...)", key="lr_q").strip().lower()
         def _line(r):
