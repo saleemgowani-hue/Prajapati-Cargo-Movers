@@ -836,6 +836,7 @@ def make_pdf(d):
     payer = d.get("gst_payer") or "Transporter"
 
     for copy_title in copies:
+        hide_amt = copy_title == "CONSIGNOR COPY"   # Consignor copy: hamesha TO PAY, koi rakam nahi
         c.setFillColorRGB(1, 1, 1); c.rect(0, 0, PW, PH, fill=1, stroke=0)   # safed LR
         R(28, 18, 1572, 1272, 2.0, rad=6)
         # ---- header ----
@@ -898,16 +899,16 @@ def make_pdf(d):
             if lab:
                 T((XR + XRS) / 2, (y1 + y2) / 2 + 6, lab, 11 if lab != "TOTAL" else 12.5,
                   "Helvetica-Bold" if lab == "TOTAL" else "Helvetica", HRED if lab == "TOTAL" else NAVY, "c", maxw=150)
-            rs, ps = _rs_ps(val)
+            rs, ps = ("", "") if hide_amt else _rs_ps(val)
             ym = (y1 + y2) / 2 + 6 if y1 > TH else TH + 45
             T(XPS - 10, ym, rs, 13 if lab != "TOTAL" else 14, "Helvetica-Bold", INK, "r", maxw=270)
             T((XPS + XE) / 2, ym, ps, 11, "Helvetica-Bold", INK, "c")
-        if d.get("freight"):
+        if d.get("freight") and not hide_amt:
             T(XRS + 12, TH + 18, "Freight", 9, "Helvetica", NAVY)
         L(XP, BOT, XE, BOT, 1.0)
         # rate + freight type
-        T((XR + XRS) / 2, TH + 45, d.get("rate", ""), 12.5, "Helvetica-Bold", INK, "c", maxw=148)
-        T((XR + XRS) / 2, TH + 120, (d.get("ftype") or "").upper(), 17, "Helvetica-Bold", INK, "c", maxw=148)
+        T((XR + XRS) / 2, TH + 45, "" if hide_amt else d.get("rate", ""), 12.5, "Helvetica-Bold", INK, "c", maxw=148)
+        T((XR + XRS) / 2, TH + 120, "TO PAY" if hide_amt else (d.get("ftype") or "").upper(), 17, "Helvetica-Bold", INK, "c", maxw=148)
         # weight
         T((XA + XC) / 2, TH + 22, "As Declared by", 9, "Helvetica", NAVY, "c"); T((XA + XC) / 2, TH + 42, "Consignor", 9, "Helvetica", NAVY, "c")
         T((XA + XC) / 2, TH + 90, wtxt(d, "weight"), 13, "Helvetica-Bold", INK, "c", maxw=150)
