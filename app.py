@@ -973,11 +973,11 @@ def make_pdf(d):
             if y1 > TH:
                 L(XRS, y1, XE, y1, 1.0)
             if lab:
-                T((XR + XRS) / 2, (y1 + y2) / 2 + 6, lab, 11 if lab != "TOTAL" else 12.5,
+                T((XR + XRS) / 2, (y1 + y2) / 2 + (6 if lab != "TOTAL" else 8), lab, 11 if lab != "TOTAL" else 19,
                   "Helvetica-Bold" if lab == "TOTAL" else "Helvetica", HRED if lab == "TOTAL" else NAVY, "c", maxw=150)
             rs, ps = ("", "") if hide_amt else _rs_ps(val)
             ym = (y1 + y2) / 2 + 6 if y1 > TH else TH + 45
-            T(XPS - 10, ym, rs, 13 if lab != "TOTAL" else 14, "Helvetica-Bold", INK, "r", maxw=270)
+            T(XPS - 10, ym + (2 if lab == "TOTAL" else 0), rs, 13 if lab != "TOTAL" else 21, "Helvetica-Bold", INK, "r", maxw=270)
             T((XPS + XE) / 2, ym, ps, 11, "Helvetica-Bold", INK, "c")
         if d.get("freight") and not hide_amt:
             T(XRS + 12, TH + 18, "Freight", 9, "Helvetica", NAVY)
@@ -1640,11 +1640,14 @@ def make_bill_pdf(d, b):
         for lab, amt in parts:
             T(CX[3] - 6, ty, lab, 8, "Helvetica-Bold", "r"); T(X1 - 4, ty, inr(amt), 8.5, "Helvetica-Bold", "r"); ty += 12
     L(X0, TOT_T, X1, TOT_T); L(X0, TOT_B, X1, TOT_B)
-    T(CX[3] - 6, 516, "Total", 7.5, al="r")
-    T(CX[4] + 3, 516, b.get("qty"), 8.5, "Helvetica-Bold", maxw=37)
-    gs = inr(grand); gw = stringWidth(gs, "Helvetica-Bold", 9.5)
-    T(X1 - 4, 516, gs, 9.5, "Helvetica-Bold", "r")
-    _rupee(c, X1 - 4 - gw - 9, Y(516), 8.5)
+    T(CX[3] - 6, 517, "TOTAL", 11, "Helvetica-Bold", "r")
+    T(CX[4] + 3, 517, b.get("qty"), 9.5, "Helvetica-Bold", maxw=37)
+    gs = inr(grand); gsz = 12.5
+    while stringWidth(gs, "Helvetica-Bold", gsz) + gsz + 6 > X1 - CX[5] - 4 and gsz > 8:
+        gsz -= 0.5
+    gw = stringWidth(gs, "Helvetica-Bold", gsz)
+    T(X1 - 4, 517, gs, gsz, "Helvetica-Bold", "r")
+    _rupee(c, X1 - 4 - gw - gsz + 0.5, Y(517), gsz - 1)
     T(9, 528, "Amount Chargeable (in words)", 5.8); T(X1 - 8, 528, "E. & O.E", 7, "Helvetica-Oblique", "r")
     T(9, 540, amount_words(grand), 8.5, "Helvetica-Bold", maxw=X1 - 20)
 
